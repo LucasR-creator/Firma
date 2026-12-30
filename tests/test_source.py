@@ -46,7 +46,8 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(rows[0]["text"], "Aula")
 
     def test_interface_present(self):
-        html = (ROOT / "web/index.html").read_text(encoding="utf-8")
+        from firma import load_page
+        html = load_page().decode()
         self.assertIn("stages38", html)
         self.assertIn("</html>", html)
 
