@@ -10,7 +10,9 @@ O laboratório oferece prévias de sites e execução condicionada aos recursos 
 
 ## Decisões e próximos passos
 
-- A distribuição atual usa um servidor e uma página HTML grandes. Separar os módulos de interface e integração facilita manutenção e testes.
+- A interface foi separada em um modelo HTML, uma folha CSS e sete arquivos JavaScript. O servidor reúne os arquivos na ordem original em um único script clássico, preservando escopo, identificadores de armazenamento e comportamento da interface.
+- A API valida os pedidos de geração antes de iniciar o modelo. O segredo efêmero é inserido no HTML entregue pelo servidor, inclusive na distribuição portátil.
+- O servidor ainda concentra grande parte das integrações em `firma.py`. A divisão do backend em módulos independentes é uma etapa futura para reduzir riscos durante a refatoração.
 - Testes de provedores reais dependem de configuração e disponibilidade externas.
 - O histórico do navegador é local. Sincronização entre dispositivos exigiria armazenamento e controles de acesso próprios.
 - Antes de hospedar publicamente, revisar o modelo de ameaças, autenticação, isolamento de execução e tratamento de segredos.
