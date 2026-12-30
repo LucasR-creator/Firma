@@ -476,7 +476,7 @@ def run_once(args,data,handler,probe,direct,origin):
   env=os.environ.copy()
   env['PWD']=str(cwd)
   args=['run','-m',model,'--format','json','--title','Firma','--print-logs']
-  handler.variant32=light_variant32(model) if not probe and getattr(handler,'light32',False) else ''
+  handler.variant32=lightweight_model_variant(model) if not probe and getattr(handler,'light32',False) else ''
   if handler.variant32:args.extend(['--variant',handler.variant32])
   route='referência' if reference else 'firma' if direct else 'monitor'
   # Não altere OPENCODE_PERMISSION do usuário nem grave configurações no Ubuntu.
@@ -761,7 +761,7 @@ def read_models(refresh=False):
 catalog_view=({},'Consultando o OpenCode…')
 variants32={}
 flag32=None
-def light_variant32(model):
+def lightweight_model_variant(model):
  global flag32
  mode=variants32.get(model)
  if not mode:return ''
@@ -809,9 +809,10 @@ def inspect_catalog(raw):
  variants32.update({k:v for k,v in available32.items() if rows.get(k)=='free'})
  return rows
 catalog_busy=threading.Event()
+catalog_refresh_lock = threading.Lock()
 # A lista salva contém só identificadores. Preços nunca são autorizados pelo cache.
 cache29=Path.home()/'.cache'/'firma'/'modelos.txt'
-def names29(raw):
+def parse_model_names(raw):
  if isinstance(raw,bytes):raw=raw.decode('utf-8-sig','replace')
  result={}
  for line in raw.splitlines():
@@ -820,11 +821,11 @@ def names29(raw):
    result[v]='unknown'
  return result
 
-def cached29():
- try:return names29(cache29.read_bytes())
+def read_cached_model_names():
+ try:return parse_model_names(cache29.read_bytes())
  except OSError:return {}
 
-def persist29(rows):
+def save_model_names_cache(rows):
  if not rows:return
  name=None
  try:
@@ -838,7 +839,7 @@ def persist29(rows):
    try:os.unlink(name)
    except OSError:pass
 
-def read_cli29(args,seconds):
+def read_catalog_command(args,seconds):
  # Mesmo stdin e stderr do terminal, stdout em pipe como em "opencode models | wc -l".
  # O término do processo principal basta, mesmo se um filho herdar o pipe.
  proc=spawn([exe,*args],cwd=str(Path.home()),env=dict(os.environ,PWD=str(Path.home())),
@@ -868,12 +869,12 @@ def read_cli29(args,seconds):
   terminate_group(proc)
   proc.stdout.close()
 
-def publish29(rows,note):
+def publish_model_catalog(rows,note):
  global catalog_checked,catalog_view
  rows=dict(rows)
- if rows:persist29(rows)
+ if rows:save_model_names_cache(rows)
  else:
-  rows=cached29()
+  rows=read_cached_model_names()
   if rows:note+=' Mostrando nomes salvos, sem autorização para uso externo.'
  active_models=sorted(k for k,v in rows.items() if v=='free')
  items=active_models+local_models()+([qwen_id] if local_config else [])
@@ -887,18 +888,18 @@ def publish29(rows,note):
  confirmed.set()
  return items
 
-def query29(verbose):
+def query_cli_catalog(verbose):
  args=['models']+(['--verbose'] if verbose else [])
  start=time.monotonic();raw=b'';problem=''
  try:
-  result=read_cli29(args,100 if verbose else 80)
+  result=read_catalog_command(args,100 if verbose else 80)
   raw=result.stdout
   if result.returncode:problem='Código '+str(result.returncode)
  except subprocess.TimeoutExpired as exc:
   raw=exc.output or b''
   problem='Tempo esgotado'
  except (OSError,ValueError) as exc:problem=type(exc).__name__
- rows=names29(raw)
+ rows=parse_model_names(raw)
  if verbose and not problem:
   try:rows.update(inspect_catalog(raw))
   except (ValueError,AttributeError,TypeError,RecursionError):problem='Formato de preço não reconhecido'
@@ -911,21 +912,21 @@ def renew_catalog(refresh=False):
  with lock:
   catalog_busy.set()
   try:
-   if not exe:return publish29({},'OpenCode não encontrado no PATH do Ubuntu.')
-   rows,notice=query29(False)
+   if not exe:return publish_model_catalog({},'OpenCode não encontrado no PATH do Ubuntu.')
+   rows,notice=query_cli_catalog(False)
    previous=catalog_view[0]
-   preview=rows or {k:'unknown' for k in previous if previous[k]!='local'} or cached29()
+   preview=rows or {k:'unknown' for k in previous if previous[k]!='local'} or read_cached_model_names()
    catalog_view=({**preview,**{k:'local' for k in models if k==qwen_id or k.startswith(LOCAL)}},'Conferindo preços no OpenCode…')
-   details,error=query29(True)
+   details,error=query_cli_catalog(True)
    rows.update(details)
-   if not rows and not cached29():error=' · '.join(filter(None,[notice,error]))
+   if not rows and not read_cached_model_names():error=' · '.join(filter(None,[notice,error]))
    if error:error='Consulta de preços incompleta. '+error+'.'
-   return publish29(rows,error)
+   return publish_model_catalog(rows,error)
   finally:
    ready.set();catalog_busy.clear()
 
-def terminal29(raw):
- rows=names29(raw)
+def import_terminal_catalog(raw):
+ rows=parse_model_names(raw)
  try:rows.update(inspect_catalog(raw))
  except (ValueError,AttributeError,TypeError,RecursionError):pass
  total=len(rows)
@@ -935,13 +936,26 @@ def terminal29(raw):
  print('Firma 38 ·',total,'modelos únicos recebidos diretamente do Ubuntu.',flush=True)
  note='Catálogo do terminal · '+str(total)+' modelos externos.'
  if not any(v=='free' for v in rows.values()):note+=' Nenhum preço zero confirmado. Atualize a lista.'
- publish29(rows,note)
+ publish_model_catalog(rows,note)
  ready.set()
  return True
 
 secret=secrets.token_hex(32)
 initial=b'__LOCAL_LIST__'
-page=(Path(__file__).resolve().parent/'web'/'index.html').read_bytes()
+def load_page():
+    """Assemble the editable UI as a single page, preserving classic script scope."""
+    folder = Path(__file__).resolve().parent / "web"
+    template = (folder / "index.html").read_bytes()
+    css = (folder / "office.css").read_bytes()
+    scripts = b"".join(
+        (folder / name).read_bytes()
+        for name in ("office.js", "skills-chat.js", "meetings-photos.js", "models-execution.js",
+        "delivery-workspace.js", "management.js", "project-stages.js")
+    )
+    return template.replace(b"__FIRMA_CSS__\n", css, 1).replace(b"__FIRMA_JS__\n", scripts, 1)
+
+
+page = load_page()
 cli_version=''
 def detect_version():
  global cli_version
@@ -1477,6 +1491,34 @@ globalThis.prompt=(question='')=>{
    return {'ok':True,'out':log or 'Programa concluído sem saída.','exit':0}
  finally:lab_lock.release()
 
+def validate_model_request(data):
+    """Validate the shape only; free-model authorization still happens separately."""
+    model = data.get("model")
+    messages = data.get("messages")
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("Selecione um modelo válido.")
+    if not isinstance(messages, list) or not messages:
+        raise ValueError("Envie uma lista de mensagens.")
+    for message in messages:
+        if (not isinstance(message, dict)
+                or message.get("role") not in ("system", "user", "assistant")
+                or not isinstance(message.get("content"), str)):
+            raise ValueError("Cada mensagem precisa de papel e conteúdo de texto.")
+    return model
+
+
+def render_page():
+    """Inject the current session token and catalog into the original UI."""
+    pending = not ready.is_set() or catalog_busy.is_set()
+    def script_json(value):
+        return json.dumps(value).replace("<", r"\u003c").encode()
+    return (page.replace(b"__SECRET__", secret.encode())
+            .replace(b"__VIEW27__", script_json(catalog_view))
+            .replace(b"__LOCAL_FIRST__", b"true" if offline else b"false")
+            .replace(b"__LOADING__", b"true" if pending else b"false")
+            .replace(initial, script_json(models), 1))
+
+
 class App(BaseHTTPRequestHandler):
  def diagnostic(self,status=''):
   return dict(variant=getattr(self,'variant32',''),finish=getattr(self,'finishReason',''),exitCode=getattr(self,'exitCode',None),chars=getattr(self,'chars',None),received=getattr(self,'received',None),outTokens=getattr(self,'outTokens',None),reasonTokens=getattr(self,'reasonTokens',None),signals=getattr(self,'signals',0),listening=getattr(self,'listening',False),route=getattr(self,'route','local'),stage=getattr(self,'stage',''),version=cli_version,status=status,warning=getattr(self,'warning',''),requests=getattr(self,'requests',0),trace=getattr(self,'trace',''))
@@ -1495,22 +1537,35 @@ class App(BaseHTTPRequestHandler):
   self.end_headers()
   self.wfile.write(payload)
  def do_GET(self):
-  if self.headers.get('Host')!=host:return self.send_error(404)
-  if self.path=='/catalogo29' and self.headers.get('X-Firma')==secret:
-   pending=not ready.is_set() or catalog_busy.is_set()
-   rows,note=catalog_view
-   return self.reply(200,dict(rows=rows,note=note,pending=pending))
-  if self.path!='/':return self.send_error(404)
-  pending=not ready.is_set() or catalog_busy.is_set()
-  self.reply(200,page.replace(b'__VIEW27__',json.dumps(catalog_view).encode()).replace(b'__LOCAL_FIRST__',b'true' if offline else b'false').replace(b'__LOADING__',b'true' if pending else b'false').replace(initial,json.dumps(models).replace('<',chr(92)+'u003c').encode(),1))
+  if self.headers.get("Host") != host:
+   return self.send_error(404)
+  if self.path == "/catalogo29" and self.headers.get("X-Firma") == secret:
+   pending = not ready.is_set() or catalog_busy.is_set()
+   rows, note = catalog_view
+   return self.reply(200, dict(rows=rows, note=note, pending=pending))
+  if self.path != "/":
+   return self.send_error(404)
+  return self.reply(200, render_page())
+
+ def read_json_object(self, limit):
+  """Read a bounded JSON object before any model or laboratory starts."""
+  size = int(self.headers.get("Content-Length", "0"))
+  if not 0 < size <= limit:
+   raise ValueError("Tamanho da solicitação inválido.")
+  data = self.rfile.read(size)
+  if len(data) != size:
+   raise ValueError("Solicitação incompleta.")
+  obj = json.loads(data)
+  if not isinstance(obj, dict):
+   raise ValueError("Envie um objeto JSON.")
+  return obj
+
  def do_POST(self):
   if self.headers.get('Host')!=host or self.path not in ('/run','/models','/network','/skills','/lab') or self.headers.get('Origin')!='http://'+host or self.headers.get('X-Firma')!=secret:return self.send_error(403)
   try:
    if self.path=='/lab':
     try:
-     n=int(self.headers.get('Content-Length',0))
-     if n<=0 or n>1500000:raise ValueError('O projeto precisa ter até 1,5 MB.')
-     d=json.loads(self.rfile.read(n))
+     d = self.read_json_object(1500000)
      if d.get('op')=='input':return self.reply(200,lab_send(d))
      if d.get('op')=='catalog':return self.reply(200,lab_catalog())
      return self.reply(200,lab_execute(self,d))
@@ -1536,12 +1591,16 @@ class App(BaseHTTPRequestHandler):
    if self.path=='/network':return self.reply(200,{'result':network_report()})
    if self.path=='/models':
     if self.headers.get('X-Catalog') in ('28','29'):
-     if self.headers.get('X-Initial')=='0' and ready.is_set() and not catalog_busy.is_set():
-      catalog_busy.set()
-      def update28():
-       try:read_models(True)
-       finally:catalog_busy.clear()
-      threading.Thread(target=update28,daemon=True).start()
+     if self.headers.get("X-Initial") == "0":
+      with catalog_refresh_lock:
+       if ready.is_set() and not catalog_busy.is_set():
+        catalog_busy.set()
+        def refresh_catalog():
+         try:
+          read_models(True)
+         finally:
+          catalog_busy.clear()
+        threading.Thread(target=refresh_catalog, daemon=True).start()
      pending=not ready.is_set() or catalog_busy.is_set()
      rows,note=catalog_view
      return self.reply(200,dict(rows=rows,note=note,pending=pending))
@@ -1554,9 +1613,11 @@ class App(BaseHTTPRequestHandler):
      return self.reply(200,dict(rows=rows,note=note))
     if not items:items=[]
     return self.reply(200,items)
-   size=int(self.headers['Content-Length'])
-   if not 0<size<=1500000:raise ValueError()
-   d=json.loads(self.rfile.read(size));model=d['model']
+   try:
+    d = self.read_json_object(1500000)
+    model = validate_model_request(d)
+   except (ValueError, UnicodeError) as exc:
+    return self.reply(400, {"error": str(exc), "code": "request"})
    self.light32=d.get('light') is True
    self.reference=d.get('reference') is True and d.get('probe') is True
    if model!=qwen_id and not model.startswith(LOCAL) and not free_id(model):return self.reply(403,{'error':issues['paid'],'code':'paid'})
@@ -1601,24 +1662,43 @@ class App(BaseHTTPRequestHandler):
     print(label,flush=True)
    try:self.reply(502,{'diagnostic':self.diagnostic(http_status),'error':label,'code':code,'partial':getattr(self,'partial30',None),'trace':getattr(self,'trace','')})
    except (BrokenPipeError,ConnectionResetError):pass
-if '--preparar-lab' in sys.argv[1:]:
- try:prepare_lab()
- except (EOFError,KeyboardInterrupt):raise SystemExit('Preparação interrompida.')
-if '--diagnostico-lab' in sys.argv[1:]:
- print(json.dumps(lab_catalog(),ensure_ascii=False,indent=2));raise SystemExit()
-host='127.0.0.1:8765'
-with ThreadingHTTPServer(('127.0.0.1',8765),App) as server:
- def on_stop(*_):raise KeyboardInterrupt
- signal.signal(signal.SIGTERM,on_stop)
- if terminal_input29 is not None:
-  terminal29(terminal_input29)
-  terminal_input29=None
- if not confirmed.is_set():
-  saved29=cached29()
-  catalog_view=({**saved29,**{k:'local' for k in models}},'Atualizando modelos do OpenCode…')
- threading.Thread(target=startup,daemon=True).start()
- print('Firma 38 · OpenCode + modelos locais · fila ativa',flush=True)
- print('Abra http://'+host+'/ no navegador. Ctrl+C encerra a Firma.',flush=True)
- try:server.serve_forever()
- except KeyboardInterrupt:pass
- finally:shutdown_cli()
+host = '127.0.0.1:8765'
+
+def main():
+    global terminal_input29, catalog_view
+    if "--preparar-lab" in sys.argv[1:]:
+        try:
+            prepare_lab()
+        except (EOFError, KeyboardInterrupt):
+            raise SystemExit("Preparação interrompida.")
+    if "--diagnostico-lab" in sys.argv[1:]:
+        print(json.dumps(lab_catalog(), ensure_ascii=False, indent=2))
+        return
+
+    with ThreadingHTTPServer(("127.0.0.1", 8765), App) as server:
+        def on_stop(*_):
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGTERM, on_stop)
+        if terminal_input29 is not None:
+            import_terminal_catalog(terminal_input29)
+            terminal_input29 = None
+        if not confirmed.is_set():
+            saved = read_cached_model_names()
+            catalog_view = (
+                {**saved, **{k: "local" for k in models}},
+                "Atualizando modelos do OpenCode…",
+            )
+        threading.Thread(target=startup, daemon=True).start()
+        print("Firma 38 · OpenCode + modelos locais · fila ativa", flush=True)
+        print("Abra http://" + host + "/ no navegador. Ctrl+C encerra a Firma.", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            shutdown_cli()
+
+
+if __name__ == "__main__":
+    main()

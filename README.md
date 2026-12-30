@@ -67,7 +67,15 @@ Python no servidor local, HTML, CSS e JavaScript na interface, OpenCode para int
 
 ```text
 firma.py             Servidor e integração
-web/index.html       Interface
+web/index.html       Estrutura da interface
+web/office.css       Estilo original do escritório
+web/office.js        Escritório, personagens e navegação
+web/skills-chat.js   Skills, aulas, conversas e registros
+web/meetings-photos.js Reuniões, tarefas e fotos
+web/models-execution.js Modelos, requisições e laboratório
+web/delivery-workspace.js Entregas, colaboração e exportação
+web/management.js    Gestão e memória
+web/project-stages.js Desenvolvimento por etapas
 docs/                Arquitetura e imagens
 tests/               Verificações automatizadas
 tools/               Geração da distribuição portátil
@@ -79,9 +87,13 @@ tools/               Geração da distribuição portátil
 python3 -m unittest discover -s tests -v
 python3 -m py_compile firma.py
 python3 tests/check_frontend.py
+node tests/test_workflows.js
+python3 tools/build_standalone.py
 ```
 
-A última verificação requer Node.js. Os testes locais não exigem chamadas pagas nem comprovam a disponibilidade dos provedores.
+As verificações de JavaScript requerem Node.js. Os testes HTTP são locais e o fluxo de etapas usa armazenamento simulado. Nenhum teste exige chamadas pagas. A disponibilidade dos provedores e a aparência em um navegador real precisam ser verificadas no ambiente do usuário.
+
+O gerador cria `dist/Firma-OpenCode.py`, que pode ser executado sozinho com o mesmo endereço local. O servidor monta os arquivos de interface em um único HTML para conservar a ordem de inicialização e a compatibilidade com dados já salvos.
 
 ## Limites conhecidos
 
